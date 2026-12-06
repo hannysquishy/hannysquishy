@@ -351,9 +351,62 @@
     .marquee-track:hover {
       animation-play-state: paused;
     }
+  
+    /* Small, accessible background-music control */
+    .music-toggle {
+      position: fixed;
+      right: max(14px, env(safe-area-inset-right));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      z-index: 80;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 40px;
+      padding: 8px 12px;
+      border: 1px solid rgba(255,255,255,.9);
+      border-radius: 999px;
+      color: #8B3D69;
+      background: linear-gradient(135deg, #FFF7FB 0%, #FCE7F3 58%, #F3E8FF 100%);
+      box-shadow: 0 4px 14px rgba(139, 61, 105, .18), inset 0 1px 3px #fff;
+      font: 500 12px 'Prompt', sans-serif;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    .music-toggle:hover { filter: brightness(1.03); }
+    .music-toggle:active { transform: scale(.97); }
+    .music-toggle:focus-visible {
+      outline: 3px solid #A855F7;
+      outline-offset: 3px;
+    }
+    .music-toggle[aria-pressed="true"] {
+      border-color: #E9B7D1;
+      background: linear-gradient(135deg, #FCE7F3 0%, #F5D0E5 55%, #EDE9FE 100%);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .music-toggle { transition: none; }
+    }
+
   </style>
 </head>
 <body class="sparkle-bg pb-24 md:pb-12 selection:bg-pink-200 selection:text-[#6B3654]">
+
+
+  <!-- Background music: starts only after an explicit user tap -->
+  <audio id="backgroundMusic" src="assets/background-music.mp3" preload="metadata" loop playsinline></audio>
+  <button
+    id="musicToggle"
+    class="music-toggle"
+    type="button"
+    aria-label="เล่นเพลงพื้นหลัง"
+    aria-pressed="false"
+    title="แตะเพื่อเล่นเพลงพื้นหลัง"
+  >
+    <span aria-hidden="true">♫</span>
+    <span id="musicToggleText">เล่นเพลง</span>
+  </button>
+  <span id="musicStatus" class="sr-only" aria-live="polite"></span>
 
   <!-- ==================== DEMO STATUS BANNER ==================== -->
   <div class="sticky top-0 z-50 bg-gradient-to-r from-[#FFF0F7] via-[#FFF9EC] to-[#F5ECFF] border-b border-[#EED2B5] py-1.5 overflow-hidden shadow-xs backdrop-blur-md">
@@ -2412,6 +2465,78 @@
       updateBadges();
       showToast('รีเซ็ตกลับเป็นข้อมูลตัวอย่างเริ่มต้นแล้ว!', '🔄');
     }
+
+
+    // ==================== BACKGROUND MUSIC ====================
+    // Single audio element prevents overlapping playback. Mobile browsers
+    // require the play() call to happen directly from a user gesture.
+    (() => {
+      const audio = document.getElementById('backgroundMusic');
+      const button = document.getElementById('musicToggle');
+      const buttonText = document.getElementById('musicToggleText');
+      const status = document.getElementById('musicStatus');
+      const preferenceKey = 'pts_background_music_preference_v1';
+
+      if (!audio || !button || !buttonText) return;
+      audio.volume = 0.35;
+      audio.loop = true;
+
+      let preferredOn = false;
+      try {
+        preferredOn = localStorage.getItem(preferenceKey) === 'on';
+      } catch (_) {
+        // Storage can be unavailable in private/restricted browsing modes.
+      }
+      if (preferredOn) {
+        button.title = 'คุณเคยเลือกเปิดเพลงไว้ แตะเพื่อเริ่มเล่นในหน้านี้';
+      }
+
+      function savePreference(value) {
+        try {
+          localStorage.setItem(preferenceKey, value ? 'on' : 'off');
+        } catch (_) {
+          // Playback still works when storage is unavailable.
+        }
+      }
+
+      function renderMusicState(isPlaying) {
+        button.setAttribute('aria-pressed', String(isPlaying));
+        button.setAttribute('aria-label', isPlaying ? 'หยุดเพลงพื้นหลัง' : 'เล่นเพลงพื้นหลัง');
+        buttonText.textContent = isPlaying ? 'หยุดเพลง' : 'เล่นเพลง';
+        button.title = isPlaying ? 'แตะเพื่อหยุดเพลงพื้นหลัง' : 'แตะเพื่อเล่นเพลงพื้นหลัง';
+        if (status) status.textContent = isPlaying ? 'กำลังเล่นเพลงพื้นหลัง' : 'หยุดเพลงพื้นหลังแล้ว';
+      }
+
+      button.addEventListener('click', async () => {
+        if (!audio.paused) {
+          audio.pause();
+          savePreference(false);
+          renderMusicState(false);
+          return;
+        }
+
+        // Keep exactly one player and reset stale playback state before play.
+        try {
+          await audio.play();
+          savePreference(true);
+          renderMusicState(true);
+        } catch (error) {
+          renderMusicState(false);
+          if (status) status.textContent = 'เล่นเพลงไม่ได้ กรุณาตรวจสอบไฟล์เพลงหรือแตะลองอีกครั้ง';
+          button.title = 'เริ่มเล่นไม่สำเร็จ แตะเพื่อลองอีกครั้ง';
+          console.warn('Background music could not start:', error);
+        }
+      });
+
+      audio.addEventListener('pause', () => renderMusicState(false));
+      audio.addEventListener('play', () => renderMusicState(true));
+      audio.addEventListener('ended', () => renderMusicState(false));
+      audio.addEventListener('error', () => {
+        renderMusicState(false);
+        if (status) status.textContent = 'โหลดไฟล์เพลงไม่สำเร็จ';
+      });
+      renderMusicState(false);
+    })();
 
     // ==================== EVENTS & BOOT ====================
     document.getElementById('searchInput').addEventListener('input', (e) => {
